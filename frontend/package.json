@@ -1,0 +1,21 @@
+{
+  "name": "ner-logix-ai",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {"dev": "vite", "build": "tsc --noEmit && vite build"},
+  "dependencies": {
+    "@tanstack/react-query": "5.66.9",
+    "lucide-react": "0.468.0",
+    "maplibre-gl": "5.6.1",
+    "react": "19.0.0",
+    "react-dom": "19.0.0"
+  },
+  "devDependencies": {
+    "@types/geojson": "7946.0.16",
+    "@types/react": "19.0.10",
+    "@types/react-dom": "19.0.4",
+    "typescript": "5.8.3",
+    "vite": "6.3.6"
+  }
+}

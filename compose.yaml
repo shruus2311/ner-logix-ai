@@ -1,0 +1,52 @@
+services:
+  db:
+    image: postgis/postgis:16-3.4
+    environment:
+      POSTGRES_DB: nerlogix
+      POSTGRES_USER: nerlogix
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-nerlogix-local}
+    volumes:
+      - db-data:/var/lib/postgresql/data
+    healthcheck:
+      test: [CMD-SHELL, "pg_isready -U nerlogix -d nerlogix"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+  api:
+    build: ./backend
+    environment:
+      SPRING_DATASOURCE_URL: jdbc:postgresql://db:5432/nerlogix
+      SPRING_DATASOURCE_USERNAME: nerlogix
+      SPRING_DATASOURCE_PASSWORD: ${POSTGRES_PASSWORD:-nerlogix-local}
+    depends_on:
+      db:
+        condition: service_healthy
+  ingest:
+    image: python:3.11.11-slim
+    profiles: [tools]
+    working_dir: /app
+    volumes:
+      - ./scripts:/app/scripts:ro
+      - ./data:/app/data
+    command: [python, scripts/download_boundaries.py]
+  network:
+    build: ./scripts
+    profiles: [tools]
+    environment:
+      PGHOST: db
+      PGDATABASE: nerlogix
+      PGUSER: nerlogix
+      PGPASSWORD: ${POSTGRES_PASSWORD:-nerlogix-local}
+    volumes:
+      - ./data:/app/data
+    depends_on:
+      db:
+        condition: service_healthy
+    command: [all]
+  web:
+    build: ./frontend
+    depends_on: [api]
+    ports:
+      - "127.0.0.1:8080:80"
+volumes:
+  db-data:
