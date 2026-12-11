@@ -2,16 +2,21 @@ import {useEffect, useMemo, useRef, useState} from 'react';
 import {createRoot} from 'react-dom/client';
 import {QueryClient, QueryClientProvider, useMutation, useQuery} from '@tanstack/react-query';
 import maplibregl from 'maplibre-gl';
-import type {Feature, FeatureCollection, MultiPolygon, Position} from 'geojson';
-import {ArrowUpRight, Database, Layers, Map, Route, ScanLine, Search} from 'lucide-react';
+import type {Feature, FeatureCollection, MultiPolygon, Polygon} from 'geojson';
+import {ArrowUpRight, Database, Layers, Map, MapPin, Route, ScanLine, Search} from 'lucide-react';
 import 'maplibre-gl/dist/maplibre-gl.css';
 import './styles.css';
 
 type State = Feature<MultiPolygon, {name: string; areaKm2: number}>;
 type States = FeatureCollection<MultiPolygon, State['properties']>;
 type District = {name: string; state: string};
-type Districts = FeatureCollection<MultiPolygon, District>;
+type Area = Polygon | MultiPolygon;
+type Districts = FeatureCollection<Area, District>;
 type Point = {longitude: number; latitude: number};
+const guwahati = {
+  origin: {longitude: 91.745, latitude: 26.168},
+  destination: {longitude: 91.758, latitude: 26.180},
+};
 type Pick = 'origin' | 'destination';
 type Preference = 'DISTANCE' | 'TIME';
 type Snap = Point & {distanceMeters: number};
@@ -30,6 +35,7 @@ const region: maplibregl.LngLatBoundsLike = [[87.5, 21.7], [97.7, 30]];
 const empty: States = {type: 'FeatureCollection', features: []};
 const emptyDistricts: Districts = {type: 'FeatureCollection', features: []};
 const emptyFeatures: FeatureCollection = {type: 'FeatureCollection', features: []};
+const searchText = (value: string) => value.trim().toLowerCase().normalize('NFD').replace(/\p{M}/gu, '');
 
 async function get<T>(path: string): Promise<T> {
   const response = await fetch(path);
@@ -37,17 +43,20 @@ async function get<T>(path: string): Promise<T> {
   return response.json();
 }
 
-function fit(map: maplibregl.Map, feature?: State) {
+function fit(map: maplibregl.Map, feature?: Feature<Area>) {
   const bounds = new maplibregl.LngLatBounds();
-  if (feature) feature.geometry.coordinates.flat(2).forEach(([longitude, latitude]: Position) => {
-    bounds.extend([longitude, latitude]);
-  });
+  if (feature) {
+    const geometry = feature.geometry;
+    const positions = geometry.type === 'Polygon' ? geometry.coordinates.flat() : geometry.coordinates.flat(2);
+    for (const [longitude, latitude] of positions) bounds.extend([longitude, latitude]);
+  }
   map.fitBounds(feature ? bounds : region, {padding: 35, duration: 350, maxZoom: 9});
 }
 
-function ExplorerMap({data, districts, selected, show, showDistricts, roadVersion, showRoads,
+function ExplorerMap({data, districts, selected, activeDistrict, show, showDistricts, roadVersion, showRoads,
   picking, points, route, onSelect, onDistrict, onPick}: {
-  data: States; districts: Districts; selected?: State; show: boolean; showDistricts: boolean;
+  data: States; districts: Districts; selected?: State;
+  activeDistrict?: Feature<Area, District>; show: boolean; showDistricts: boolean;
   roadVersion?: string; showRoads: boolean; picking?: Pick;
   points: Partial<Record<Pick, Point>>; route?: RouteResult; onSelect: (id: string) => void;
   onDistrict: (district: District) => void; onPick: (coordinate: Point) => void;
@@ -158,6 +167,14 @@ function ExplorerMap({data, districts, selected, show, showDistricts, roadVersio
 
   useEffect(() => {
     const map = mapRef.current;
+    if (!loaded || !map) return;
+    map.setPaintProperty('district-fill', 'fill-opacity', activeDistrict?.id === undefined
+      ? 0.06 : ['case', ['==', ['id'], activeDistrict.id], 0.40, 0.06]);
+    if (activeDistrict) fit(map, activeDistrict);
+  }, [loaded, activeDistrict]);
+
+  useEffect(() => {
+    const map = mapRef.current;
     if (!loaded || !map || !roadVersion) return;
     const template = window.location.origin + '/api/roads/{z}/{x}/{y}.mvt?v=' + encodeURIComponent(roadVersion);
     map.addSource('roads', {type: 'vector', tiles: [template], minzoom: 5, maxzoom: 14});
@@ -220,6 +237,8 @@ function ExplorerMap({data, districts, selected, show, showDistricts, roadVersio
 function App() {
   const [tab, setTab] = useState<'map' | 'datasets'>('map');
   const [search, setSearch] = useState('');
+  const [searchLayer, setSearchLayer] = useState<'state' | 'district'>('state');
+  const [coordinatesOpen, setCoordinatesOpen] = useState(false);
   const [selectedId, setSelectedId] = useState<string>();
   const [selectedDistrict, setSelectedDistrict] = useState<District>();
   const [show, setShow] = useState(true);
@@ -246,41 +265,78 @@ function App() {
   });
   const data = states.data ?? empty;
   const filtered = useMemo(() => data.features.filter(state =>
-    state.properties.name.toLowerCase().includes(search.trim().toLowerCase())), [data, search]);
+    searchText(state.properties.name).includes(searchText(search))), [data, search]);
+  const filteredDistricts = useMemo(() => (districts.data?.features ?? []).filter(feature =>
+    searchText(feature.properties.name + ' ' + feature.properties.state).includes(searchText(search))
+  ), [districts.data, search]);
   const selected = data.features.find(state => state.id === selectedId);
+  const activeDistrict = districts.data?.features.find(({properties}) =>
+    properties.name === selectedDistrict?.name && properties.state === selectedDistrict?.state);
   const selectState = (id: string) => {setSelectedDistrict(undefined); setSelectedId(id);};
   const selectDistrict = (district: District) => {setSelectedId(undefined); setSelectedDistrict(district);};
   const clearSelection = () => {setSelectedId(undefined); setSelectedDistrict(undefined);};
+  const chooseDistrict = (district: District) => {
+    selectDistrict(district);
+    setShowDistricts(true);
+  };
+  function demoRoute() {
+    routing.reset();
+    setPicking(undefined);
+    setShowRoads(true);
+    setPoints(guwahati);
+    routing.mutate({...guwahati, preference});
+  }
 
   return <>
-    <header><div className="brand"><Map size={20}/><strong>NER LOGIX <span>AI</span></strong></div><span className="region">Northeast India</span></header>
-    <nav aria-label="Workspace">
-      <button aria-pressed={tab === 'map'} onClick={() => setTab('map')}><Map size={15}/> Geospatial explorer</button>
-      <button aria-pressed={tab === 'datasets'} onClick={() => setTab('datasets')}><Database size={15}/> Dataset catalog</button>
-    </nav>
+    <header><div className="brand"><span className="brand-mark"><Map size={21}/></span><strong>NER LOGIX <span>AI</span></strong></div>
+      <nav aria-label="Workspace">
+        <button aria-pressed={tab === 'map'} onClick={() => setTab('map')}><Map size={15}/> Explore</button>
+        <button aria-pressed={tab === 'datasets'} onClick={() => setTab('datasets')}><Database size={15}/> Data &amp; sources</button>
+      </nav>
+    </header>
+    {tab === 'map' && <section className="overview" aria-label="Regional overview">
+      <div><p className="eyebrow"><MapPin size={14}/> Regional logistics intelligence</p><h1>Northeast India</h1>
+        <p className="overview-copy">Explore the road network and compare driving routes.</p></div>
+      <dl className="metrics">
+        <div><dt>States</dt><dd>{states.data ? data.features.length.toLocaleString('en-IN') : '—'}</dd></div>
+        <div><dt>Districts</dt><dd>{districts.data ? districts.data.features.length.toLocaleString('en-IN') : '—'}</dd></div>
+        <div><dt>Road segments</dt><dd>{datasets.data?.find(d => d.datasetId === 'osm-northeast-roads')?.recordCount.toLocaleString('en-IN') ?? '—'}</dd></div>
+      </dl>
+    </section>}
     {tab === 'map' ? <main className="workspace">
       <aside className="panel layers">
-        <h1>Geospatial explorer</h1>
-        <h2><Layers size={15}/> Layers</h2>
+        <h2><Layers size={16}/> Map layers</h2>
         <label className="layer"><input type="checkbox" checked={show} onChange={event => setShow(event.target.checked)}/> State boundaries</label>
         <label className="layer"><input type="checkbox" checked={showDistricts} onChange={event => setShowDistricts(event.target.checked)}/> District boundaries</label>
         {districts.isError && <p role="alert">District boundaries could not load. <button onClick={() => districts.refetch()}>Retry</button></p>}
         {districts.isSuccess && !districts.data.features.length && <p>District data is awaiting import.</p>}
         <label className="layer"><input type="checkbox" checked={showRoads} onChange={event => setShowRoads(event.target.checked)}/> OpenStreetMap roads</label>
         {datasets.isSuccess && !roadVersion && <p>Road data is awaiting import.</p>}
-        <h2>States <span className="count">{data.features.length}</span></h2>
-        <label className="search"><Search size={16}/><input aria-label="Search states" placeholder="Find a state" value={search} onChange={event => setSearch(event.target.value)}/></label>
+        <h2>Find a place</h2>
+        <div className="search-scope">
+          <button aria-pressed={searchLayer === 'state'} onClick={() => setSearchLayer('state')}>States</button>
+          <button aria-pressed={searchLayer === 'district'} onClick={() => setSearchLayer('district')}>Districts</button>
+        </div>
+        <label className="search"><Search size={16}/><input aria-label={'Find a ' + searchLayer} placeholder={'Find a ' + searchLayer} value={search} onChange={event => setSearch(event.target.value)}/></label>
         {states.isPending && <p role="status">Loading state boundaries…</p>}
         {states.isError && <p role="alert">Could not load boundaries. <button onClick={() => states.refetch()}>Retry</button></p>}
         {states.isSuccess && !data.features.length && <p>Import the boundary dataset to populate this map.</p>}
-        {data.features.length > 0 && !filtered.length && <p>No states match your search.</p>}
-        <ul className="states">{filtered.map(state => <li key={state.id}>
+        {searchLayer === 'state' && data.features.length > 0 && !filtered.length && <p>No states match your search.</p>}
+        {searchLayer === 'state' && <ul className="states">{filtered.map(state => <li key={state.id}>
           <button aria-pressed={state.id === selectedId} onClick={() => {selectState(String(state.id)); setShow(true);}}>
             {state.properties.name}
           </button>
-        </li>)}</ul>
+        </li>)}</ul>}
+        {searchLayer === 'district' && <ul className="states district-list">{filteredDistricts.map(feature => <li key={feature.id}>
+          <button aria-pressed={selectedDistrict?.name === feature.properties.name && selectedDistrict.state === feature.properties.state}
+            onClick={() => chooseDistrict(feature.properties)}>
+            <span>{feature.properties.name}</span><small>{feature.properties.state}</small>
+          </button>
+        </li>)}</ul>}
+        {searchLayer === 'district' && districts.data?.features.length && !filteredDistricts.length
+          ? <p>No districts match your search.</p> : null}
       </aside>
-      <ExplorerMap data={data} districts={districts.data ?? emptyDistricts} selected={selected} show={show}
+      <ExplorerMap data={data} districts={districts.data ?? emptyDistricts} selected={selected} activeDistrict={activeDistrict} show={show}
         showDistricts={showDistricts} roadVersion={roadVersion} showRoads={showRoads} picking={picking}
         points={points} route={routing.data} onSelect={selectState} onDistrict={selectDistrict}
         onPick={coordinate => {
@@ -290,6 +346,13 @@ function App() {
           setPicking(undefined);
         }}/>
       <aside className="panel inspector">
+        <section className="route-workspace">
+        <h2><Route size={16}/> Route planner</h2>
+        {roadVersion && <button className="example-route" disabled={routing.isPending} onClick={demoRoute}>
+          <Route size={15}/> Try a Guwahati route <ArrowUpRight size={14}/>
+        </button>}
+        </section>
+        <section className="feature-details">
         <h2>Feature inspector</h2>
         {selectedDistrict ? <>
           <h3>{selectedDistrict.name}</h3>
@@ -307,7 +370,8 @@ function App() {
           </dl>
           <button className="plain" onClick={clearSelection}>Clear selection</button>
         </> : <p>Select a feature on the map or a state in the sidebar.</p>}
-        <h2><Route size={15}/> Driving route</h2>
+        </section>
+        <section className="route-details">
         {roadVersion ? <>
           <div className="route-controls">
             {(['origin', 'destination'] as const).map(key => <div key={key}>
@@ -323,7 +387,7 @@ function App() {
               routing.reset();
               setPreference(event.target.value as Preference);
             }}><option value="DISTANCE">Shortest distance</option><option value="TIME">Estimated fastest</option></select></label>
-            <button disabled={!points.origin || !points.destination || !!picking || routing.isPending} onClick={() => {
+            <button className="primary-action" disabled={!points.origin || !points.destination || !!picking || routing.isPending} onClick={() => {
               if (points.origin && points.destination) {
                 routing.mutate({origin: points.origin, destination: points.destination, preference});
               }
@@ -331,6 +395,23 @@ function App() {
             {(points.origin || points.destination) && <button onClick={() => {
               routing.reset(); setPoints({}); setPicking(undefined);
             }}>Clear route</button>}
+            <button aria-expanded={coordinatesOpen} onClick={() => setCoordinatesOpen(!coordinatesOpen)}>
+              {coordinatesOpen ? 'Hide coordinate entry' : 'Enter coordinates'}
+            </button>
+            {coordinatesOpen && <form className="coordinate-form" onSubmit={event => {
+              event.preventDefault();
+              const form = new FormData(event.currentTarget);
+              const origin = {latitude: Number(form.get('originLat')), longitude: Number(form.get('originLng'))};
+              const destination = {latitude: Number(form.get('destinationLat')), longitude: Number(form.get('destinationLng'))};
+              setPicking(undefined); setPoints({origin, destination});
+              routing.mutate({origin, destination, preference});
+            }}>
+              {(['origin', 'destination'] as const).map(key => <fieldset key={key}><legend>{key}</legend>
+                <label>Latitude<input type="number" name={key + 'Lat'} step="any" min="21" max="30.5" required /></label>
+                <label>Longitude<input type="number" name={key + 'Lng'} step="any" min="87" max="98" required /></label>
+              </fieldset>)}
+              <button type="submit" disabled={routing.isPending}>Route these coordinates</button>
+            </form>}
           </div>
           {picking && <p role="status">Click near a road to set the {picking}.</p>}
           {routing.isError && <p role="alert">{routing.error.message}</p>}
@@ -342,6 +423,7 @@ function App() {
             <p>Planning estimate from the imported network. Turn restrictions and live conditions are outside this model.</p>
           </div>}
         </> : <p>Routing is available after the OpenStreetMap import.</p>}
+        </section>
         <h2>Legend</h2><div className="legend"><span/> State boundary</div>
         <div className="legend"><span className="selected"/> Selected state</div>
         {showDistricts && <div className="legend"><span className="district-key"/> District boundary</div>}
@@ -349,7 +431,8 @@ function App() {
         {routing.data && <div className="legend"><span className="route-key"/> Calculated route</div>}
       </aside>
     </main> : <main className="catalog">
-      <h1>Dataset catalog</h1>
+      <h1>Data &amp; sources</h1>
+      <p>Check where the map data came from, when it was collected, and how it can be reused.</p>
       {datasets.isPending && <p role="status">Loading dataset records…</p>}
       {datasets.isError && <p role="alert">Could not load the catalog. <button onClick={() => datasets.refetch()}>Retry</button></p>}
       {datasets.isSuccess && !datasets.data.length && <p>No datasets have been imported.</p>}

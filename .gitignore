@@ -3,5 +3,6 @@
 **/target/
 __pycache__/
 .env
+.vercel/
 data/raw/
 data/processed/

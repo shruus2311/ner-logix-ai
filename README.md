@@ -18,7 +18,18 @@ docker compose run --rm --build network all
 
 Wait for the API startup message in the logs before importing. For Bash, replace `Get-Content -Raw` with `cat`. The network job downloads roughly 111 MiB of source data on the first run. It reuses verified files in `data/raw` and resumes an interrupted road download when the server accepts byte ranges. Pass `districts` or `roads` in place of `all` to import them independently.
 
-Open http://localhost:8080. Toggle district boundaries and roads under **Layers**. Click a district for its name and state. Zoom to level 11 to show local streets. Under **Driving route**, pick an origin and destination near visible roads, select shortest distance or estimated fastest, then calculate. The route inspector shows modeled travel time, distance and snap offsets.
+Open http://localhost:8080. Toggle boundaries and roads under **Map layers**. Search by state or district, or click a district to inspect it. Zoom to level 11 to show local streets. In **Route planner**, try the Guwahati route, pick two points on the map, or enter coordinates. Choose shortest distance or estimated fastest. Results show modeled travel time, distance and snap offsets. Open **Data & sources** to check data provenance and licenses.
+
+## Public preview
+
+To share the local app over HTTPS, run a Cloudflare Quick Tunnel on the Compose network:
+
+```shell
+docker run -d --name ner-logix-ai-public --network ner-logix-ai_default cloudflare/cloudflared:latest tunnel --no-autoupdate --protocol http2 --url http://web:80
+docker logs ner-logix-ai-public
+```
+
+The URL is temporary and serves the web container. Keep Docker Desktop and the tunnel running while sharing it. To deploy the frontend on Vercel, use the `frontend` directory as the project root, choose Vite, build with `npm run build`, and serve `dist`. Configure an [external rewrite](https://vercel.com/docs/routing/rewrites) from `/api/:path*` to `https://YOUR-API-HOST/api/:path*` so routing and map layers reach the same backend. Use a stable HTTPS API hostname for a permanent deployment.
 
 ## Verify
 
