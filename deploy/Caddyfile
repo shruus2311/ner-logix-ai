@@ -1,0 +1,8 @@
+{$API_HOSTNAME} {
+	handle /api/* {
+		reverse_proxy web:80
+	}
+	handle {
+		respond 404
+	}
+}

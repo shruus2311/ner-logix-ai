@@ -22,6 +22,8 @@ Open http://localhost:8080. Toggle boundaries and roads under **Map layers**. Se
 
 ## Public preview
 
+For an HTTPS backend that stays online independently of your PC, use the [cloud Docker deployment](deploy/CLOUD.md).
+
 To share the local app over HTTPS, run a Cloudflare Quick Tunnel on the Compose network:
 
 ```shell
