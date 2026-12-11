@@ -96,6 +96,10 @@ header nav {border:0;height:100%;padding:0;gap:8px}
 .coordinate-form input {display:block;width:100%;margin-top:4px;padding:5px;background:#101418;border:1px solid var(--line);color:inherit}
 .catalog > p {margin-top:-12px}
 .catalog article {margin-top:12px}
+.network-status {display:flex;align-items:center;gap:8px;color:#a9b4be;font-size:12px}
+.network-status > span {width:7px;height:7px;border-radius:50%;background:#c59657}
+.network-status[data-ready=true] {color:#a7d8c9}
+.network-status[data-ready=true] > span {background:#76c1aa}
 .route-summary {padding:12px;background:#182327;border:1px solid #465b5e;border-radius:6px}
 .route-label {margin:0 0 5px;color:#ffdbab;font-weight:700;font-size:12px}
 .route-summary > strong,.route-alternative > b {display:block;font:600 17px/1.25 Consolas,monospace}

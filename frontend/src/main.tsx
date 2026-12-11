@@ -3,7 +3,7 @@ import {createRoot} from 'react-dom/client';
 import {QueryClient, QueryClientProvider, useMutation, useQuery} from '@tanstack/react-query';
 import maplibregl from 'maplibre-gl';
 import type {Feature, FeatureCollection, MultiPolygon, Polygon} from 'geojson';
-import {ArrowUpRight, Database, Layers, Link, Map, MapPin, Route, ScanLine, Search} from 'lucide-react';
+import {ArrowDownUp, ArrowUpRight, Download, Layers, Link, Map, MapPin, Route, ScanLine, Search} from 'lucide-react';
 import 'maplibre-gl/dist/maplibre-gl.css';
 import './styles.css';
 
@@ -28,9 +28,7 @@ type RouteResult = {
   origin: Snap; destination: Snap; segments: number; algorithm: string;
 };
 type Dataset = {
-  datasetId: string; datasetName: string; provider: string; sourceUrl: string;
-  license: string; licenseUrl: string; referenceYear: number; recordCount: number;
-  downloadDate: string; processingDate: string; validationStatus: string; limitations: string;
+  datasetId: string; recordCount: number; processingDate: string;
 };
 
 const region: maplibregl.LngLatBoundsLike = [[87.5, 21.7], [97.7, 30]];
@@ -84,6 +82,29 @@ function shareUrl(route: RouteRequest) {
     mode: route.preference,
   }).toString();
   return url.href;
+}
+
+function downloadRoute(primary: RouteResult, preference: Preference, alternative?: RouteResult) {
+  const toFeature = (result: RouteResult, mode: Preference): Feature => ({
+    type: 'Feature',
+    geometry: result.geometry,
+    properties: {
+      preference: mode,
+      distanceMeters: result.distanceMeters,
+      estimatedDurationSeconds: result.durationSeconds,
+      attribution: '© OpenStreetMap contributors',
+      license: 'https://www.openstreetmap.org/copyright',
+    },
+  });
+  const features = [toFeature(primary, preference)];
+  if (alternative) features.push(toFeature(alternative, preference === 'TIME' ? 'DISTANCE' : 'TIME'));
+  const file: FeatureCollection = {type: 'FeatureCollection', features};
+  const objectUrl = URL.createObjectURL(new Blob([JSON.stringify(file, null, 2)], {type: 'application/geo+json'}));
+  const link = document.createElement('a');
+  link.href = objectUrl;
+  link.download = 'ner-logix-routes.geojson';
+  link.click();
+  window.setTimeout(() => URL.revokeObjectURL(objectUrl), 1000);
 }
 
 function fit(map: maplibregl.Map, feature?: Feature<Area>) {
@@ -285,7 +306,6 @@ function ExplorerMap({data, districts, selected, activeDistrict, show, showDistr
 
 function App() {
   const [sharedRoute] = useState(readSharedRoute);
-  const [tab, setTab] = useState<'map' | 'datasets'>('map');
   const [search, setSearch] = useState('');
   const [searchLayer, setSearchLayer] = useState<'state' | 'district'>('state');
   const [coordinatesOpen, setCoordinatesOpen] = useState(false);
@@ -344,12 +364,11 @@ function App() {
 
   return <>
     <header><div className="brand"><span className="brand-mark"><Map size={21}/></span><strong>NER LOGIX <span>AI</span></strong></div>
-      <nav aria-label="Workspace">
-        <button aria-pressed={tab === 'map'} onClick={() => setTab('map')}><Map size={15}/> Explore</button>
-        <button aria-pressed={tab === 'datasets'} onClick={() => setTab('datasets')}><Database size={15}/> Data &amp; sources</button>
-      </nav>
+      <span className="network-status" role="status" data-ready={!!roadVersion}>
+        <span aria-hidden="true"/>{roadVersion ? 'Road network ready' : datasets.isError ? 'Road network unavailable' : 'Loading road network'}
+      </span>
     </header>
-    {tab === 'map' && <section className="overview" aria-label="Regional overview">
+    <section className="overview" aria-label="Regional overview">
       <div><p className="eyebrow"><MapPin size={14}/> Regional logistics intelligence</p><h1>Northeast India</h1>
         <p className="overview-copy">Explore the road network and compare driving routes.</p></div>
       <dl className="metrics">
@@ -357,8 +376,8 @@ function App() {
         <div><dt>Districts</dt><dd>{districts.data ? districts.data.features.length.toLocaleString('en-IN') : '—'}</dd></div>
         <div><dt>Road segments</dt><dd>{datasets.data?.find(d => d.datasetId === 'osm-northeast-roads')?.recordCount.toLocaleString('en-IN') ?? '—'}</dd></div>
       </dl>
-    </section>}
-    {tab === 'map' ? <main className="workspace">
+    </section>
+    <main className="workspace">
       <aside className="panel layers">
         <h2><Layers size={16}/> Map layers</h2>
         <label className="layer"><input type="checkbox" checked={show} onChange={event => setShow(event.target.checked)}/> State boundaries</label>
@@ -367,6 +386,7 @@ function App() {
         {districts.isSuccess && !districts.data.features.length && <p>District data is awaiting import.</p>}
         <label className="layer"><input type="checkbox" checked={showRoads} onChange={event => setShowRoads(event.target.checked)}/> OpenStreetMap roads</label>
         {datasets.isSuccess && !roadVersion && <p>Road data is awaiting import.</p>}
+        {datasets.isError && <p role="alert">{datasets.error.message} <button onClick={() => datasets.refetch()}>Retry roads</button></p>}
         <h2>Find a place</h2>
         <div className="search-scope">
           <button aria-pressed={searchLayer === 'state'} onClick={() => setSearchLayer('state')}>States</button>
@@ -447,6 +467,13 @@ function App() {
                 calculate({origin: points.origin, destination: points.destination, preference});
               }
             }}>{routing.isPending ? 'Calculating…' : 'Calculate route'}</button>
+            {points.origin && points.destination && <button disabled={routing.isPending} onClick={() => {
+              const {origin, destination} = points;
+              if (!origin || !destination) return;
+              setPicking(undefined);
+              setPoints({origin: destination, destination: origin});
+              calculate({origin: destination, destination: origin, preference});
+            }}><ArrowDownUp size={14}/> Reverse route</button>}
             {(points.origin || points.destination) && <button onClick={() => {
               resetRoutes(); setPoints({}); setPicking(undefined);
             }}>Clear route</button>}
@@ -483,6 +510,9 @@ function App() {
                 comparison.mutate({...routing.variables, preference: routing.variables.preference === 'DISTANCE' ? 'TIME' : 'DISTANCE'});
               }}>{comparison.isPending ? 'Comparing…' : 'Compare both routes'}</button>
               <button onClick={copyRoute}><Link size={14}/> Share route</button>
+              <button onClick={() => {
+                if (routing.data && routing.variables) downloadRoute(routing.data, routing.variables.preference, comparison.data);
+              }}><Download size={14}/> Export GeoJSON</button>
             </div>
             {shareStatus === 'copied' && <p role="status">Route link copied.</p>}
             {shareStatus === 'manual' && <input className="share-address" aria-label="Route link" readOnly
@@ -506,25 +536,7 @@ function App() {
         {routing.data && <div className="legend"><span className="route-key"/> Calculated route</div>}
         {comparison.data && <div className="legend"><span className="alternative-key"/> Alternative route</div>}
       </aside>
-    </main> : <main className="catalog">
-      <h1>Data &amp; sources</h1>
-      <p>Check where the map data came from, when it was collected, and how it can be reused.</p>
-      {datasets.isPending && <p role="status">Loading dataset records…</p>}
-      {datasets.isError && <p role="alert">Could not load the catalog. <button onClick={() => datasets.refetch()}>Retry</button></p>}
-      {datasets.isSuccess && !datasets.data.length && <p>No datasets have been imported.</p>}
-      {datasets.data?.map(dataset => <article key={dataset.datasetId}>
-        <h2>{dataset.datasetName}</h2>
-        <dl><dt>Provider</dt><dd>{dataset.provider}</dd>
-          <dt>License</dt><dd><a href={dataset.licenseUrl}>{dataset.license}</a></dd>
-          <dt>Records</dt><dd className="numeric">{dataset.recordCount}</dd>
-          <dt>Reference year</dt><dd className="numeric">{dataset.referenceYear}</dd>
-          <dt>Downloaded</dt><dd>{new Date(dataset.downloadDate).toLocaleDateString()}</dd>
-          <dt>Validation</dt><dd>{dataset.validationStatus}</dd>
-        </dl>
-        <p>{dataset.limitations}</p>
-        <a className="source" href={dataset.sourceUrl}>Source snapshot <ArrowUpRight size={14}/></a>
-      </article>)}
-    </main>}
+    </main>
   </>;
 }
 

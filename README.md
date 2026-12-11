@@ -18,11 +18,12 @@ docker compose run --rm --build network all
 
 Wait for the API startup message in the logs before importing. For Bash, replace `Get-Content -Raw` with `cat`. The network job downloads roughly 111 MiB of source data on the first run. It reuses verified files in `data/raw` and resumes an interrupted road download when the server accepts byte ranges. Pass `districts` or `roads` in place of `all` to import them independently.
 
-Open http://localhost:8080. Toggle boundaries and roads under **Map layers**. Search by state or district, or click a district to inspect it. Zoom to level 11 to show local streets. In **Route planner**, try the Guwahati route, pick two points on the map, or enter coordinates. Choose shortest distance or estimated fastest. Results show modeled travel time, distance and snap offsets. Open **Data & sources** to check data provenance and licenses.
+Open http://localhost:8080. Toggle boundaries and roads under **Map layers**. Search by state or district, or click a district to inspect it. Zoom to level 11 to show local streets. In **Route planner**, try the Guwahati route, pick two points on the map, or enter coordinates. Compare, reverse, share, or export a route as GeoJSON. Results show modeled travel time, distance and snap offsets. [Data provenance and licenses](DATA_SOURCES.md)
 
 ## Public preview
 
 For an HTTPS backend that stays online independently of your PC, use the [cloud Docker deployment](deploy/CLOUD.md).
+For a free service with idle sleep, see the [Render and Neon setup](deploy/FREE.md).
 
 To share the local app over HTTPS, run a Cloudflare Quick Tunnel on the Compose network:
 
