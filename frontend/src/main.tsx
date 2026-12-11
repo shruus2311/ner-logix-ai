@@ -3,7 +3,7 @@ import {createRoot} from 'react-dom/client';
 import {QueryClient, QueryClientProvider, useMutation, useQuery} from '@tanstack/react-query';
 import maplibregl from 'maplibre-gl';
 import type {Feature, FeatureCollection, MultiPolygon, Polygon} from 'geojson';
-import {ArrowDownUp, ArrowUpRight, Download, Layers, Link, Map, MapPin, Route, ScanLine, Search} from 'lucide-react';
+import {ArrowDownUp, ArrowUpRight, ChartNoAxesColumnIncreasing, Download, Layers, Link, Map, MapPin, Route, ScanLine, Search} from 'lucide-react';
 import 'maplibre-gl/dist/maplibre-gl.css';
 import './styles.css';
 
@@ -30,6 +30,13 @@ type RouteResult = {
 type Dataset = {
   datasetId: string; recordCount: number; processingDate: string;
 };
+type DistrictRoadProfile = {
+  areaSquareKilometers: number;
+  kilometers: number;
+  kilometersPer100SquareKilometers: number;
+  roadClasses: {name: string; segments: number; kilometers: number}[];
+};
+const metric = new Intl.NumberFormat('en-IN', {maximumFractionDigits: 1});
 
 const region: maplibregl.LngLatBoundsLike = [[87.5, 21.7], [97.7, 30]];
 const empty: States = {type: 'FeatureCollection', features: []};
@@ -142,7 +149,7 @@ function ExplorerMap({data, districts, selected, activeDistrict, show, showDistr
         container: container.current, bounds: region,
         fitBoundsOptions: {padding: 35},
         style: {version: 8, sources: {}, layers: [
-          {id: 'background', type: 'background', paint: {'background-color': '#131c24'}},
+          {id: 'background', type: 'background', paint: {'background-color': '#101010'}},
         ]},
         attributionControl: false,
       });
@@ -157,20 +164,20 @@ function ExplorerMap({data, districts, selected, activeDistrict, show, showDistr
     map.on('load', () => {
       map.addSource('states', {type: 'geojson', data: empty});
       map.addLayer({id: 'state-fill', type: 'fill', source: 'states', paint: {
-        'fill-color': ['case', ['boolean', ['feature-state', 'selected'], false], '#4ca6a8', '#284c53'],
+        'fill-color': ['case', ['boolean', ['feature-state', 'selected'], false], '#e63946', '#34272a'],
         'fill-opacity': 0.8,
       }});
       map.addLayer({id: 'state-border', type: 'line', source: 'states', paint: {
-        'line-color': '#76b2b3', 'line-width': 1.3,
+        'line-color': '#8e6570', 'line-width': 1.3,
       }});
       map.addSource('districts', {type: 'geojson', data: emptyDistricts});
       map.addLayer({id: 'district-fill', type: 'fill', source: 'districts',
-        paint: {'fill-color': '#76b2b3', 'fill-opacity': 0.06}});
+        paint: {'fill-color': '#8e6570', 'fill-opacity': 0.06}});
       map.addLayer({id: 'district-outline', type: 'line', source: 'districts',
-        paint: {'line-color': '#7d929f', 'line-width': 0.8, 'line-dasharray': [2, 2]}});
+        paint: {'line-color': '#9a8c90', 'line-width': 0.8, 'line-dasharray': [2, 2]}});
       map.addSource('route', {type: 'geojson', data: emptyFeatures});
       map.addLayer({id: 'route-line', type: 'line', source: 'route', filter: ['==', '$type', 'LineString'],
-        paint: {'line-color': ['case', ['has', 'alternative'], '#79c5ff', '#ffd183'], 'line-width': 5}});
+        paint: {'line-color': ['case', ['has', 'alternative'], '#d5d5d5', '#ff6573'], 'line-width': 5}});
       map.addLayer({id: 'route-points', type: 'circle', source: 'route', filter: ['==', '$type', 'Point'],
         paint: {'circle-radius': 6, 'circle-color': ['get', 'color'],
           'circle-stroke-color': '#101418', 'circle-stroke-width': 2}});
@@ -271,7 +278,7 @@ function ExplorerMap({data, districts, selected, activeDistrict, show, showDistr
     for (const key of ['origin', 'destination'] as const) {
       const point = route?.[key] ?? points[key];
       if (!point) continue;
-      features.push({type: 'Feature', properties: {color: key === 'origin' ? '#4ca6a8' : '#ffd183'},
+      features.push({type: 'Feature', properties: {color: key === 'origin' ? '#ffffff' : '#e63946'},
         geometry: {type: 'Point', coordinates: [point.longitude, point.latitude]}});
     }
     (map.getSource('route') as maplibregl.GeoJSONSource).setData({type: 'FeatureCollection', features});
@@ -311,6 +318,8 @@ function App() {
   const [coordinatesOpen, setCoordinatesOpen] = useState(false);
   const [selectedId, setSelectedId] = useState<string>();
   const [selectedDistrict, setSelectedDistrict] = useState<District>();
+  const [inspectorView, setInspectorView] = useState<'route' | 'district'>('route');
+  const [referenceDistrict, setReferenceDistrict] = useState<{district: District; density: number}>();
   const [show, setShow] = useState(true);
   const [showDistricts, setShowDistricts] = useState(true);
   const [showRoads, setShowRoads] = useState(true);
@@ -348,8 +357,15 @@ function App() {
   const selected = data.features.find(state => state.id === selectedId);
   const activeDistrict = districts.data?.features.find(({properties}) =>
     properties.name === selectedDistrict?.name && properties.state === selectedDistrict?.state);
-  const selectState = (id: string) => {setSelectedDistrict(undefined); setSelectedId(id);};
-  const selectDistrict = (district: District) => {setSelectedId(undefined); setSelectedDistrict(district);};
+  const districtId = activeDistrict?.id;
+  const profile = useQuery({
+    queryKey: ['district-road-profile', districtId, roadVersion],
+    queryFn: () => get<DistrictRoadProfile>('/api/districts/' + encodeURIComponent(String(districtId)) + '/road-profile'),
+    enabled: !!roadVersion && districtId !== undefined,
+    staleTime: 15 * 60_000,
+  });
+  const selectState = (id: string) => {setSelectedDistrict(undefined); setSelectedId(id); setInspectorView('district');};
+  const selectDistrict = (district: District) => {setSelectedId(undefined); setSelectedDistrict(district); setInspectorView('district');};
   const clearSelection = () => {setSelectedId(undefined); setSelectedDistrict(undefined);};
   const chooseDistrict = (district: District) => {
     selectDistrict(district);
@@ -370,7 +386,7 @@ function App() {
     </header>
     <section className="overview" aria-label="Regional overview">
       <div><p className="eyebrow"><MapPin size={14}/> Regional logistics intelligence</p><h1>Northeast India</h1>
-        <p className="overview-copy">Explore the road network and compare driving routes.</p></div>
+        <p className="overview-copy">Compare driving routes and investigate district road access.</p></div>
       <dl className="metrics">
         <div><dt>States</dt><dd>{states.data ? data.features.length.toLocaleString('en-IN') : '—'}</dd></div>
         <div><dt>Districts</dt><dd>{districts.data ? districts.data.features.length.toLocaleString('en-IN') : '—'}</dd></div>
@@ -421,14 +437,18 @@ function App() {
           setPicking(undefined);
         }}/>
       <aside className="panel inspector">
-        <section className="route-workspace">
+        <div className="inspector-switch" role="group" aria-label="Analysis tools">
+          <button aria-pressed={inspectorView === 'route'} onClick={() => setInspectorView('route')}><Route size={15}/> Routes</button>
+          <button aria-pressed={inspectorView === 'district'} onClick={() => setInspectorView('district')}><ChartNoAxesColumnIncreasing size={15}/> Access</button>
+        </div>
+        <section className="route-workspace" hidden={inspectorView !== 'route'}>
         <h2><Route size={16}/> Route planner</h2>
         {roadVersion && <button className="example-route" disabled={routing.isPending} onClick={demoRoute}>
           <Route size={15}/> Try a Guwahati route <ArrowUpRight size={14}/>
         </button>}
         </section>
-        <section className="feature-details">
-        <h2>Feature inspector</h2>
+        <section className="feature-details" hidden={inspectorView !== 'district'}>
+        <h2>District road access</h2>
         {selectedDistrict ? <>
           <h3>{selectedDistrict.name}</h3>
           <dl><dt>Feature type</dt><dd>District boundary · ADM2</dd>
@@ -436,6 +456,36 @@ function App() {
             <dt>Reference year</dt><dd>2021</dd>
           </dl>
           <button className="plain" onClick={clearSelection}>Clear selection</button>
+          {profile.fetchStatus === 'fetching' && <p role="status">Measuring mapped roads…</p>}
+          {profile.isError && <p role="alert">Road profile unavailable. <button onClick={() => profile.refetch()}>Retry profile</button></p>}
+          {profile.data && <div className="district-profile">
+            <div className="density-value">{metric.format(profile.data.kilometersPer100SquareKilometers)} <span>km per 100 km²</span></div>
+            <dl className="coverage-summary">
+              <div><dt>Mapped road length</dt><dd>{metric.format(profile.data.kilometers)} km</dd></div>
+              <div><dt>District area</dt><dd>{metric.format(profile.data.areaSquareKilometers)} km²</dd></div>
+            </dl>
+            {referenceDistrict && <div className="district-reference">
+              <p><b>Reference</b> {referenceDistrict.district.name}, {referenceDistrict.district.state}</p>
+              <p>{metric.format(referenceDistrict.density)} km per 100 km²</p>
+              <p>Difference {new Intl.NumberFormat('en-IN', {maximumFractionDigits: 1, signDisplay: 'exceptZero'})
+                .format(profile.data.kilometersPer100SquareKilometers - referenceDistrict.density)} km per 100 km²</p>
+            </div>}
+            <div className="reference-actions">
+              <button onClick={() => {
+                if (profile.data) setReferenceDistrict({district: selectedDistrict, density: profile.data.kilometersPer100SquareKilometers});
+              }}>{referenceDistrict ? 'Use this district as reference' : 'Pin as reference'}</button>
+              {referenceDistrict && <button onClick={() => setReferenceDistrict(undefined)}>Clear reference</button>}
+            </div>
+            <h4>Road length by class</h4>
+            {profile.data.roadClasses.length ? <ul className="road-breakdown">{profile.data.roadClasses.map(road => (
+              <li key={road.name}>
+                <div><span>{road.name.replaceAll('_', ' ')}</span><b>{metric.format(road.kilometers)} km</b></div>
+                <meter aria-label={road.name + ' share of mapped road length'} min={0}
+                  max={profile.data.kilometers || 1} value={road.kilometers}/>
+              </li>
+            ))}</ul> : <p>No mapped driving segments within this boundary.</p>}
+            <p>Measures mapped road supply inside the district. Population, travel time to services, and road condition require additional data.</p>
+          </div>}
         </> : selected ? <>
           <h3>{selected.properties.name}</h3>
           <dl><dt>Feature type</dt><dd>State boundary · ADM1</dd>
@@ -444,9 +494,10 @@ function App() {
             <dt>Reference year</dt><dd>2011</dd>
           </dl>
           <button className="plain" onClick={clearSelection}>Clear selection</button>
-        </> : <p>Select a feature on the map or a state in the sidebar.</p>}
+          <p>Choose a district to measure mapped road coverage.</p>
+        </> : <p>Select a district on the map or search for one to view its road profile.</p>}
         </section>
-        <section className="route-details">
+        <section className="route-details" hidden={inspectorView !== 'route'}>
         {roadVersion ? <>
           <div className="route-controls">
             {(['origin', 'destination'] as const).map(key => <div key={key}>
@@ -524,7 +575,7 @@ function App() {
               <p>{Math.abs(comparison.data.distanceMeters - routing.data.distanceMeters) < 1 &&
                 Math.abs(comparison.data.durationSeconds - routing.data.durationSeconds) < 1
                 ? 'Both preferences returned equivalent results.'
-                : 'The blue line shows the alternative where the two paths diverge.'}</p>
+                : 'The gray line shows the alternative where the two paths diverge.'}</p>
             </div>}
           </div>}
         </> : <p>Routing is available after the OpenStreetMap import.</p>}

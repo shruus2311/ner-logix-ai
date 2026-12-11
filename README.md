@@ -20,6 +20,8 @@ Wait for the API startup message in the logs before importing. For Bash, replace
 
 Open http://localhost:8080. Toggle boundaries and roads under **Map layers**. Search by state or district, or click a district to inspect it. Zoom to level 11 to show local streets. In **Route planner**, try the Guwahati route, pick two points on the map, or enter coordinates. Compare, reverse, share, or export a route as GeoJSON. Results show modeled travel time, distance and snap offsets. [Data provenance and licenses](DATA_SOURCES.md)
 
+Select a district to open **Access**. PostGIS measures the mapped driving network inside the district boundary and shows road length per 100 km² plus a breakdown by road class. Pin a district as a reference, then select another to compare their road densities. This is a measure of mapped road supply. Travel time to facilities and population access require additional data.
+
 ## Public preview
 
 For an HTTPS backend that stays online independently of your PC, use the [cloud Docker deployment](deploy/CLOUD.md).
