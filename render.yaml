@@ -1,0 +1,23 @@
+services:
+  - type: web
+    name: ner-logix-ai-api
+    runtime: docker
+    plan: free
+    region: singapore
+    rootDir: backend
+    healthCheckPath: /actuator/health
+    envVars:
+      - key: SERVER_PORT
+        value: "10000"
+      - key: SERVER_TOMCAT_THREADS_MAX
+        value: "8"
+      - key: SPRING_DATASOURCE_HIKARI_MAXIMUM_POOL_SIZE
+        value: "4"
+      - key: JAVA_TOOL_OPTIONS
+        value: "-Xmx320m -Xss512k -XX:ActiveProcessorCount=2"
+      - key: SPRING_DATASOURCE_URL
+        sync: false
+      - key: SPRING_DATASOURCE_USERNAME
+        sync: false
+      - key: SPRING_DATASOURCE_PASSWORD
+        sync: false

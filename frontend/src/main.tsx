@@ -3,7 +3,7 @@ import {createRoot} from 'react-dom/client';
 import {QueryClient, QueryClientProvider, useMutation, useQuery} from '@tanstack/react-query';
 import maplibregl from 'maplibre-gl';
 import type {Feature, FeatureCollection, MultiPolygon, Polygon} from 'geojson';
-import {ArrowUpRight, Database, Layers, Map, MapPin, Route, ScanLine, Search} from 'lucide-react';
+import {ArrowUpRight, Database, Layers, Link, Map, MapPin, Route, ScanLine, Search} from 'lucide-react';
 import 'maplibre-gl/dist/maplibre-gl.css';
 import './styles.css';
 
@@ -19,6 +19,8 @@ const guwahati = {
 };
 type Pick = 'origin' | 'destination';
 type Preference = 'DISTANCE' | 'TIME';
+type RouteRequest = {origin: Point; destination: Point; preference: Preference};
+const preferenceLabel = {DISTANCE: 'Shortest distance', TIME: 'Estimated fastest'};
 type Snap = Point & {distanceMeters: number};
 type RouteResult = {
   geometry: GeoJSON.LineString | GeoJSON.Point;
@@ -39,8 +41,49 @@ const searchText = (value: string) => value.trim().toLowerCase().normalize('NFD'
 
 async function get<T>(path: string): Promise<T> {
   const response = await fetch(path);
+  if (response.status === 503 || response.status === 504) {
+    throw new Error('The map service is starting. Try again in a moment.');
+  }
   if (!response.ok) throw new Error('The server returned HTTP ' + response.status);
   return response.json();
+}
+
+async function requestRoute(request: RouteRequest): Promise<RouteResult> {
+  const response = await fetch('/api/routes', {
+    method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(request),
+  });
+  if (!response.ok) {
+    const error = await response.json().catch(() => null);
+    throw new Error(error?.detail ?? 'Routing failed (HTTP ' + response.status + ').');
+  }
+  return response.json();
+}
+
+function readSharedRoute(): RouteRequest | undefined {
+  const params = new URLSearchParams(window.location.hash.slice(1));
+  const parsePoint = (key: Pick) => {
+    const parts = params.get(key)?.split(',') ?? [];
+    if (parts.length !== 2 || parts.some(part => !part.trim())) return undefined;
+    const [longitude, latitude] = parts.map(Number);
+    if (longitude >= 87 && longitude <= 98 && latitude >= 21 && latitude <= 30.5) {
+      return {longitude, latitude};
+    }
+    return undefined;
+  };
+  const origin = parsePoint('origin');
+  const destination = parsePoint('destination');
+  const preference = params.get('mode') === 'TIME' ? 'TIME' : 'DISTANCE';
+  if (origin && destination) return {origin, destination, preference};
+}
+
+function shareUrl(route: RouteRequest) {
+  const url = new URL(window.location.href);
+  url.hash = new URLSearchParams({
+    origin: [route.origin.longitude, route.origin.latitude].join(','),
+    destination: [route.destination.longitude, route.destination.latitude].join(','),
+    mode: route.preference,
+  }).toString();
+  return url.href;
 }
 
 function fit(map: maplibregl.Map, feature?: Feature<Area>) {
@@ -54,11 +97,11 @@ function fit(map: maplibregl.Map, feature?: Feature<Area>) {
 }
 
 function ExplorerMap({data, districts, selected, activeDistrict, show, showDistricts, roadVersion, showRoads,
-  picking, points, route, onSelect, onDistrict, onPick}: {
+  picking, points, route, alternative, onSelect, onDistrict, onPick}: {
   data: States; districts: Districts; selected?: State;
   activeDistrict?: Feature<Area, District>; show: boolean; showDistricts: boolean;
   roadVersion?: string; showRoads: boolean; picking?: Pick;
-  points: Partial<Record<Pick, Point>>; route?: RouteResult; onSelect: (id: string) => void;
+  points: Partial<Record<Pick, Point>>; route?: RouteResult; alternative?: RouteResult; onSelect: (id: string) => void;
   onDistrict: (district: District) => void; onPick: (coordinate: Point) => void;
 }) {
   const container = useRef<HTMLDivElement>(null);
@@ -106,7 +149,7 @@ function ExplorerMap({data, districts, selected, activeDistrict, show, showDistr
         paint: {'line-color': '#7d929f', 'line-width': 0.8, 'line-dasharray': [2, 2]}});
       map.addSource('route', {type: 'geojson', data: emptyFeatures});
       map.addLayer({id: 'route-line', type: 'line', source: 'route', filter: ['==', '$type', 'LineString'],
-        paint: {'line-color': '#ffd183', 'line-width': 5}});
+        paint: {'line-color': ['case', ['has', 'alternative'], '#79c5ff', '#ffd183'], 'line-width': 5}});
       map.addLayer({id: 'route-points', type: 'circle', source: 'route', filter: ['==', '$type', 'Point'],
         paint: {'circle-radius': 6, 'circle-color': ['get', 'color'],
           'circle-stroke-color': '#101418', 'circle-stroke-width': 2}});
@@ -198,6 +241,9 @@ function ExplorerMap({data, districts, selected, activeDistrict, show, showDistr
     if (!loaded || !map) return;
     map.getCanvas().style.cursor = picking ? 'crosshair' : '';
     const features: Feature[] = [];
+    if (alternative?.geometry.type === 'LineString') {
+      features.push({type: 'Feature', geometry: alternative.geometry, properties: {alternative: true}});
+    }
     if (route?.geometry.type === 'LineString') {
       features.push({type: 'Feature', geometry: route.geometry, properties: {}});
     }
@@ -208,7 +254,7 @@ function ExplorerMap({data, districts, selected, activeDistrict, show, showDistr
         geometry: {type: 'Point', coordinates: [point.longitude, point.latitude]}});
     }
     (map.getSource('route') as maplibregl.GeoJSONSource).setData({type: 'FeatureCollection', features});
-  }, [loaded, picking, points, route]);
+  }, [loaded, picking, points, route, alternative]);
 
   useEffect(() => {
     const map = mapRef.current;
@@ -219,8 +265,11 @@ function ExplorerMap({data, districts, selected, activeDistrict, show, showDistr
     }
     const bounds = new maplibregl.LngLatBounds();
     for (const [x, y] of route.geometry.coordinates) bounds.extend([x, y]);
+    if (alternative?.geometry.type === 'LineString') {
+      for (const [x, y] of alternative.geometry.coordinates) bounds.extend([x, y]);
+    }
     map.fitBounds(bounds, {padding: 45, maxZoom: 14, duration: 450});
-  }, [loaded, route]);
+  }, [loaded, route, alternative]);
 
   return <section className="map-frame" aria-label="Interactive state boundaries">
     <div className="map" ref={container} />
@@ -235,6 +284,7 @@ function ExplorerMap({data, districts, selected, activeDistrict, show, showDistr
 }
 
 function App() {
+  const [sharedRoute] = useState(readSharedRoute);
   const [tab, setTab] = useState<'map' | 'datasets'>('map');
   const [search, setSearch] = useState('');
   const [searchLayer, setSearchLayer] = useState<'state' | 'district'>('state');
@@ -245,24 +295,30 @@ function App() {
   const [showDistricts, setShowDistricts] = useState(true);
   const [showRoads, setShowRoads] = useState(true);
   const [picking, setPicking] = useState<Pick>();
-  const [points, setPoints] = useState<Partial<Record<Pick, Point>>>({});
-  const [preference, setPreference] = useState<Preference>('DISTANCE');
+  const [points, setPoints] = useState<Partial<Record<Pick, Point>>>(sharedRoute ?? {});
+  const [preference, setPreference] = useState<Preference>(sharedRoute?.preference ?? 'DISTANCE');
+  const [shareStatus, setShareStatus] = useState<'copied' | 'manual'>();
   const states = useQuery({queryKey: ['states'], queryFn: () => get<States>('/api/states'), retry: 1});
   const datasets = useQuery({queryKey: ['datasets'], queryFn: () => get<Dataset[]>('/api/datasets'), retry: 1});
   const districts = useQuery({queryKey: ['districts'], queryFn: () => get<Districts>('/api/districts'), retry: 1});
   const roadVersion = datasets.data?.find(dataset => dataset.datasetId === 'osm-northeast-roads')?.processingDate;
-  const routing = useMutation({
-    mutationFn: async (request: {origin: Point; destination: Point; preference: Preference}) => {
-      const response = await fetch('/api/routes', {
-        method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(request),
-      });
-      if (!response.ok) {
-        const error = await response.json().catch(() => null);
-        throw new Error(error?.detail ?? 'Routing failed (HTTP ' + response.status + ').');
-      }
-      return response.json() as Promise<RouteResult>;
-    },
-  });
+  const routing = useMutation({mutationFn: requestRoute});
+  const comparison = useMutation({mutationFn: requestRoute});
+  const resetRoutes = () => {routing.reset(); comparison.reset(); setShareStatus(undefined);};
+  const calculate = (request: RouteRequest) => {
+    comparison.reset();
+    setShareStatus(undefined);
+    routing.mutate(request);
+  };
+  async function copyRoute() {
+    if (!routing.variables) return;
+    try {
+      await navigator.clipboard.writeText(shareUrl(routing.variables));
+      setShareStatus('copied');
+    } catch {
+      setShareStatus('manual');
+    }
+  }
   const data = states.data ?? empty;
   const filtered = useMemo(() => data.features.filter(state =>
     searchText(state.properties.name).includes(searchText(search))), [data, search]);
@@ -280,11 +336,10 @@ function App() {
     setShowDistricts(true);
   };
   function demoRoute() {
-    routing.reset();
     setPicking(undefined);
     setShowRoads(true);
     setPoints(guwahati);
-    routing.mutate({...guwahati, preference});
+    calculate({...guwahati, preference});
   }
 
   return <>
@@ -338,10 +393,10 @@ function App() {
       </aside>
       <ExplorerMap data={data} districts={districts.data ?? emptyDistricts} selected={selected} activeDistrict={activeDistrict} show={show}
         showDistricts={showDistricts} roadVersion={roadVersion} showRoads={showRoads} picking={picking}
-        points={points} route={routing.data} onSelect={selectState} onDistrict={selectDistrict}
+        points={points} route={routing.data} alternative={comparison.data} onSelect={selectState} onDistrict={selectDistrict}
         onPick={coordinate => {
           if (!picking) return;
-          routing.reset();
+          resetRoutes();
           setPoints(previous => ({...previous, [picking]: coordinate}));
           setPicking(undefined);
         }}/>
@@ -384,16 +439,16 @@ function App() {
               </div>}
             </div>)}
             <label>Preference <select value={preference} onChange={event => {
-              routing.reset();
+              resetRoutes();
               setPreference(event.target.value as Preference);
             }}><option value="DISTANCE">Shortest distance</option><option value="TIME">Estimated fastest</option></select></label>
             <button className="primary-action" disabled={!points.origin || !points.destination || !!picking || routing.isPending} onClick={() => {
               if (points.origin && points.destination) {
-                routing.mutate({origin: points.origin, destination: points.destination, preference});
+                calculate({origin: points.origin, destination: points.destination, preference});
               }
             }}>{routing.isPending ? 'Calculating…' : 'Calculate route'}</button>
             {(points.origin || points.destination) && <button onClick={() => {
-              routing.reset(); setPoints({}); setPicking(undefined);
+              resetRoutes(); setPoints({}); setPicking(undefined);
             }}>Clear route</button>}
             <button aria-expanded={coordinatesOpen} onClick={() => setCoordinatesOpen(!coordinatesOpen)}>
               {coordinatesOpen ? 'Hide coordinate entry' : 'Enter coordinates'}
@@ -404,7 +459,7 @@ function App() {
               const origin = {latitude: Number(form.get('originLat')), longitude: Number(form.get('originLng'))};
               const destination = {latitude: Number(form.get('destinationLat')), longitude: Number(form.get('destinationLng'))};
               setPicking(undefined); setPoints({origin, destination});
-              routing.mutate({origin, destination, preference});
+              calculate({origin, destination, preference});
             }}>
               {(['origin', 'destination'] as const).map(key => <fieldset key={key}><legend>{key}</legend>
                 <label>Latitude<input type="number" name={key + 'Lat'} step="any" min="21" max="30.5" required /></label>
@@ -415,12 +470,32 @@ function App() {
           </div>
           {picking && <p role="status">Click near a road to set the {picking}.</p>}
           {routing.isError && <p role="alert">{routing.error.message}</p>}
-          {routing.data && <div className="route-summary" aria-live="polite">
+          {routing.data && routing.variables && <div className="route-summary" aria-live="polite">
+            <div className="route-label">{preferenceLabel[routing.variables.preference]}</div>
             <strong>{(routing.data.distanceMeters / 1000).toFixed(2)} km · {(routing.data.durationSeconds / 60).toFixed(1)} min</strong>
             <p>{routing.data.algorithm} · {routing.data.segments} segments<br/>
               Snapped {Math.round(routing.data.origin.distanceMeters)} m at origin and {Math.round(routing.data.destination.distanceMeters)} m at destination.
             </p>
             <p>Planning estimate from the imported network. Turn restrictions and live conditions are outside this model.</p>
+            <div className="result-actions">
+              <button disabled={comparison.isPending} onClick={() => {
+                if (!routing.variables) return;
+                comparison.mutate({...routing.variables, preference: routing.variables.preference === 'DISTANCE' ? 'TIME' : 'DISTANCE'});
+              }}>{comparison.isPending ? 'Comparing…' : 'Compare both routes'}</button>
+              <button onClick={copyRoute}><Link size={14}/> Share route</button>
+            </div>
+            {shareStatus === 'copied' && <p role="status">Route link copied.</p>}
+            {shareStatus === 'manual' && <input className="share-address" aria-label="Route link" readOnly
+              onFocus={event => event.currentTarget.select()} value={shareUrl(routing.variables)} />}
+            {comparison.isError && <p role="alert">{comparison.error.message}</p>}
+            {comparison.data && comparison.variables && <div className="route-alternative">
+              <div className="route-label">{preferenceLabel[comparison.variables.preference]}</div>
+              <b>{(comparison.data.distanceMeters / 1000).toFixed(2)} km · {(comparison.data.durationSeconds / 60).toFixed(1)} min</b>
+              <p>{Math.abs(comparison.data.distanceMeters - routing.data.distanceMeters) < 1 &&
+                Math.abs(comparison.data.durationSeconds - routing.data.durationSeconds) < 1
+                ? 'Both preferences returned equivalent results.'
+                : 'The blue line shows the alternative where the two paths diverge.'}</p>
+            </div>}
           </div>}
         </> : <p>Routing is available after the OpenStreetMap import.</p>}
         </section>
@@ -429,6 +504,7 @@ function App() {
         {showDistricts && <div className="legend"><span className="district-key"/> District boundary</div>}
         {showRoads && roadVersion && <div className="legend"><span className="road-key"/> OpenStreetMap road</div>}
         {routing.data && <div className="legend"><span className="route-key"/> Calculated route</div>}
+        {comparison.data && <div className="legend"><span className="alternative-key"/> Alternative route</div>}
       </aside>
     </main> : <main className="catalog">
       <h1>Data &amp; sources</h1>

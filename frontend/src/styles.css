@@ -96,6 +96,16 @@ header nav {border:0;height:100%;padding:0;gap:8px}
 .coordinate-form input {display:block;width:100%;margin-top:4px;padding:5px;background:#101418;border:1px solid var(--line);color:inherit}
 .catalog > p {margin-top:-12px}
 .catalog article {margin-top:12px}
+.route-summary {padding:12px;background:#182327;border:1px solid #465b5e;border-radius:6px}
+.route-label {margin:0 0 5px;color:#ffdbab;font-weight:700;font-size:12px}
+.route-summary > strong,.route-alternative > b {display:block;font:600 17px/1.25 Consolas,monospace}
+.result-actions {display:flex;flex-wrap:wrap;gap:6px}
+.result-actions button {font-size:12px}
+.route-alternative {margin-top:12px;padding:10px;border-left:2px solid #79c5ff;background:#1a2b36}
+.route-alternative .route-label {color:#a7d9ff}
+.route-alternative p {margin-bottom:0;font-size:12px}
+.legend .alternative-key {height:3px;background:#79c5ff;border:0}
+.share-address {width:100%;margin-top:8px;padding:5px;background:#101418;border:1px solid var(--line);color:inherit}
 @media (max-width:950px) {
   .workspace {grid-template-columns:190px minmax(0,1fr)}
   .inspector {grid-column:1/-1}
