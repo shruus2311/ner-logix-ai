@@ -22,6 +22,12 @@ Open http://localhost:8080. Toggle boundaries and roads under **Map layers**. Se
 
 Select a district to open **Access**. PostGIS measures the mapped driving network inside the district boundary and shows road length per 100 km² plus a breakdown by road class. Pin a district as a reference, then select another to compare their road densities. This is a measure of mapped road supply. Travel time to facilities and population access require additional data.
 
+## Operations workspace
+
+The workspace links to Overview, Smart routes, Dispatch, Orders, Accessibility, Fleet & warehouses, Analytics, Administration, and Sign in. General map and routing tools can be used without an account. Self-registration creates a Citizen account. Higher roles can only be granted by an administrator. An operator with trusted database access must confirm the account owner and grant the first administrator role through the database. No default administrator credentials are included.
+
+Dispatch records support severity ordering, acknowledgement, a named assignment, and resolution. Orders and assets have role-scoped records and activity timelines. Road reports are entered by staff. Route simulation excludes the nearest mapped road segment for one calculation without publishing a road closure. Analytics uses recorded activity and exports CSV. The accessibility screen measures mapped road supply and compares districts.
+
 ## Public preview
 
 For an HTTPS backend that stays online independently of your PC, use the [cloud Docker deployment](deploy/CLOUD.md).

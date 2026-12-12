@@ -6,6 +6,8 @@ import type {Feature, FeatureCollection, MultiPolygon, Polygon} from 'geojson';
 import {ArrowDownUp, ArrowUpRight, ChartNoAxesColumnIncreasing, Download, Layers, Link, Map, MapPin, Route, ScanLine, Search} from 'lucide-react';
 import 'maplibre-gl/dist/maplibre-gl.css';
 import './styles.css';
+import {Workspace} from './Workspace';
+import './workspace.css';
 
 type State = Feature<MultiPolygon, {name: string; areaKm2: number}>;
 type States = FeatureCollection<MultiPolygon, State['properties']>;
@@ -19,7 +21,7 @@ const guwahati = {
 };
 type Pick = 'origin' | 'destination';
 type Preference = 'DISTANCE' | 'TIME';
-type RouteRequest = {origin: Point; destination: Point; preference: Preference};
+type RouteRequest = {origin: Point; destination: Point; preference: Preference; avoid?: Point};
 const preferenceLabel = {DISTANCE: 'Shortest distance', TIME: 'Estimated fastest'};
 type Snap = Point & {distanceMeters: number};
 type RouteResult = {
@@ -66,7 +68,7 @@ async function requestRoute(request: RouteRequest): Promise<RouteResult> {
 
 function readSharedRoute(): RouteRequest | undefined {
   const params = new URLSearchParams(window.location.hash.slice(1));
-  const parsePoint = (key: Pick) => {
+  const parsePoint = (key: Pick | 'avoid') => {
     const parts = params.get(key)?.split(',') ?? [];
     if (parts.length !== 2 || parts.some(part => !part.trim())) return undefined;
     const [longitude, latitude] = parts.map(Number);
@@ -78,20 +80,24 @@ function readSharedRoute(): RouteRequest | undefined {
   const origin = parsePoint('origin');
   const destination = parsePoint('destination');
   const preference = params.get('mode') === 'TIME' ? 'TIME' : 'DISTANCE';
-  if (origin && destination) return {origin, destination, preference};
+  if (origin && destination) return {origin, destination, preference, avoid: parsePoint('avoid')};
 }
 
 function shareUrl(route: RouteRequest) {
   const url = new URL(window.location.href);
-  url.hash = new URLSearchParams({
+  url.searchParams.set('view','routes');
+  const params = new URLSearchParams({
     origin: [route.origin.longitude, route.origin.latitude].join(','),
     destination: [route.destination.longitude, route.destination.latitude].join(','),
     mode: route.preference,
-  }).toString();
+  });
+  if (route.avoid) params.set('avoid', [route.avoid.longitude, route.avoid.latitude].join(','));
+  url.hash = params.toString();
   return url.href;
 }
 
-function downloadRoute(primary: RouteResult, preference: Preference, alternative?: RouteResult) {
+function downloadRoute(primary: RouteResult, preference: Preference,
+  alternative?: {route: RouteResult; preference: Preference}) {
   const toFeature = (result: RouteResult, mode: Preference): Feature => ({
     type: 'Feature',
     geometry: result.geometry,
@@ -104,7 +110,7 @@ function downloadRoute(primary: RouteResult, preference: Preference, alternative
     },
   });
   const features = [toFeature(primary, preference)];
-  if (alternative) features.push(toFeature(alternative, preference === 'TIME' ? 'DISTANCE' : 'TIME'));
+  if (alternative) features.push(toFeature(alternative.route, alternative.preference));
   const file: FeatureCollection = {type: 'FeatureCollection', features};
   const objectUrl = URL.createObjectURL(new Blob([JSON.stringify(file, null, 2)], {type: 'application/geo+json'}));
   const link = document.createElement('a');
@@ -311,14 +317,16 @@ function ExplorerMap({data, districts, selected, activeDistrict, show, showDistr
   </section>;
 }
 
-function App() {
+function App({initialView = 'route'}: {initialView?: 'route' | 'district'}) {
   const [sharedRoute] = useState(readSharedRoute);
   const [search, setSearch] = useState('');
   const [searchLayer, setSearchLayer] = useState<'state' | 'district'>('state');
   const [coordinatesOpen, setCoordinatesOpen] = useState(false);
+  const [simulationOpen, setSimulationOpen] = useState(!!sharedRoute?.avoid);
+  const [sharedAvoid, setSharedAvoid] = useState(sharedRoute?.avoid);
   const [selectedId, setSelectedId] = useState<string>();
   const [selectedDistrict, setSelectedDistrict] = useState<District>();
-  const [inspectorView, setInspectorView] = useState<'route' | 'district'>('route');
+  const [inspectorView, setInspectorView] = useState<'route' | 'district'>(initialView);
   const [referenceDistrict, setReferenceDistrict] = useState<{district: District; density: number}>();
   const [show, setShow] = useState(true);
   const [showDistricts, setShowDistricts] = useState(true);
@@ -375,6 +383,7 @@ function App() {
     setPicking(undefined);
     setShowRoads(true);
     setPoints(guwahati);
+    setSharedAvoid(undefined);
     calculate({...guwahati, preference});
   }
 
@@ -433,6 +442,7 @@ function App() {
         onPick={coordinate => {
           if (!picking) return;
           resetRoutes();
+          setSharedAvoid(undefined);
           setPoints(previous => ({...previous, [picking]: coordinate}));
           setPicking(undefined);
         }}/>
@@ -515,7 +525,7 @@ function App() {
             }}><option value="DISTANCE">Shortest distance</option><option value="TIME">Estimated fastest</option></select></label>
             <button className="primary-action" disabled={!points.origin || !points.destination || !!picking || routing.isPending} onClick={() => {
               if (points.origin && points.destination) {
-                calculate({origin: points.origin, destination: points.destination, preference});
+                calculate({origin: points.origin, destination: points.destination, preference, avoid: sharedAvoid});
               }
             }}>{routing.isPending ? 'Calculating…' : 'Calculate route'}</button>
             {points.origin && points.destination && <button disabled={routing.isPending} onClick={() => {
@@ -526,7 +536,7 @@ function App() {
               calculate({origin: destination, destination: origin, preference});
             }}><ArrowDownUp size={14}/> Reverse route</button>}
             {(points.origin || points.destination) && <button onClick={() => {
-              resetRoutes(); setPoints({}); setPicking(undefined);
+              resetRoutes(); setPoints({}); setPicking(undefined); setSharedAvoid(undefined);
             }}>Clear route</button>}
             <button aria-expanded={coordinatesOpen} onClick={() => setCoordinatesOpen(!coordinatesOpen)}>
               {coordinatesOpen ? 'Hide coordinate entry' : 'Enter coordinates'}
@@ -536,7 +546,7 @@ function App() {
               const form = new FormData(event.currentTarget);
               const origin = {latitude: Number(form.get('originLat')), longitude: Number(form.get('originLng'))};
               const destination = {latitude: Number(form.get('destinationLat')), longitude: Number(form.get('destinationLng'))};
-              setPicking(undefined); setPoints({origin, destination});
+              setPicking(undefined); setPoints({origin, destination}); setSharedAvoid(undefined);
               calculate({origin, destination, preference});
             }}>
               {(['origin', 'destination'] as const).map(key => <fieldset key={key}><legend>{key}</legend>
@@ -545,11 +555,29 @@ function App() {
               </fieldset>)}
               <button type="submit" disabled={routing.isPending}>Route these coordinates</button>
             </form>}
+            <button aria-expanded={simulationOpen} onClick={()=>setSimulationOpen(!simulationOpen)}>
+              {simulationOpen ? 'Hide simulation' : 'Simulate a road closure'}
+            </button>
+            {simulationOpen && <form className="coordinate-form" onSubmit={event=>{
+              event.preventDefault();
+              if (!points.origin || !points.destination) return;
+              const values=new FormData(event.currentTarget);
+              calculate({origin:points.origin,destination:points.destination,preference,
+                avoid:{latitude:Number(values.get('closureLat')), longitude:Number(values.get('closureLng'))}});
+            }}>
+              <fieldset><legend>Simulated closure</legend>
+              <label>Latitude<input name="closureLat" type="number" min="21" max="30.5" step="any" defaultValue={sharedRoute?.avoid?.latitude} required/></label>
+              <label>Longitude<input name="closureLng" type="number" min="87" max="98" step="any" defaultValue={sharedRoute?.avoid?.longitude} required/></label>
+              </fieldset>
+              <button type="submit" disabled={!points.origin || !points.destination || routing.isPending}>Calculate with closure</button>
+              <p>Excludes the nearest mapped segment for this calculation.</p>
+            </form>}
           </div>
           {picking && <p role="status">Click near a road to set the {picking}.</p>}
           {routing.isError && <p role="alert">{routing.error.message}</p>}
           {routing.data && routing.variables && <div className="route-summary" aria-live="polite">
             <div className="route-label">{preferenceLabel[routing.variables.preference]}</div>
+            {routing.variables.avoid && <p>Simulated closure applied.</p>}
             <strong>{(routing.data.distanceMeters / 1000).toFixed(2)} km · {(routing.data.durationSeconds / 60).toFixed(1)} min</strong>
             <p>{routing.data.algorithm} · {routing.data.segments} segments<br/>
               Snapped {Math.round(routing.data.origin.distanceMeters)} m at origin and {Math.round(routing.data.destination.distanceMeters)} m at destination.
@@ -558,11 +586,13 @@ function App() {
             <div className="result-actions">
               <button disabled={comparison.isPending} onClick={() => {
                 if (!routing.variables) return;
-                comparison.mutate({...routing.variables, preference: routing.variables.preference === 'DISTANCE' ? 'TIME' : 'DISTANCE'});
-              }}>{comparison.isPending ? 'Comparing…' : 'Compare both routes'}</button>
+                comparison.mutate(routing.variables.avoid ? {...routing.variables, avoid:undefined} :
+                  {...routing.variables, preference: routing.variables.preference === 'DISTANCE' ? 'TIME' : 'DISTANCE'});
+              }}>{comparison.isPending ? 'Comparing…' : routing.variables.avoid ? 'Compare without closure' : 'Compare both routes'}</button>
               <button onClick={copyRoute}><Link size={14}/> Share route</button>
               <button onClick={() => {
-                if (routing.data && routing.variables) downloadRoute(routing.data, routing.variables.preference, comparison.data);
+                if (routing.data && routing.variables) downloadRoute(routing.data, routing.variables.preference,
+                  comparison.data && comparison.variables ? {route:comparison.data,preference:comparison.variables.preference} : undefined);
               }}><Download size={14}/> Export GeoJSON</button>
             </div>
             {shareStatus === 'copied' && <p role="status">Route link copied.</p>}
@@ -570,7 +600,7 @@ function App() {
               onFocus={event => event.currentTarget.select()} value={shareUrl(routing.variables)} />}
             {comparison.isError && <p role="alert">{comparison.error.message}</p>}
             {comparison.data && comparison.variables && <div className="route-alternative">
-              <div className="route-label">{preferenceLabel[comparison.variables.preference]}</div>
+              <div className="route-label">{routing.variables.avoid ? 'Without simulated closure' : preferenceLabel[comparison.variables.preference]}</div>
               <b>{(comparison.data.distanceMeters / 1000).toFixed(2)} km · {(comparison.data.durationSeconds / 60).toFixed(1)} min</b>
               <p>{Math.abs(comparison.data.distanceMeters - routing.data.distanceMeters) < 1 &&
                 Math.abs(comparison.data.durationSeconds - routing.data.durationSeconds) < 1
@@ -592,4 +622,6 @@ function App() {
 }
 
 const client = new QueryClient({defaultOptions: {queries: {staleTime: 60_000}}});
-createRoot(document.getElementById('root')!).render(<QueryClientProvider client={client}><App/></QueryClientProvider>);
+createRoot(document.getElementById('root')!).render(<QueryClientProvider client={client}>
+  <Workspace explorer={view => <App key={view} initialView={view === 'access' ? 'district' : 'route'}/>}/>
+</QueryClientProvider>);

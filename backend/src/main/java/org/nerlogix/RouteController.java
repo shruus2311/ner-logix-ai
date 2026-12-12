@@ -22,7 +22,7 @@ public class RouteController {
     private static final double MAX_SNAP_METERS = 2500;
 
     public record Point(double longitude, double latitude) {}
-    public record Request(Point origin, Point destination, Preference preference) {}
+    public record Request(Point origin, Point destination, Preference preference, Point avoid) {}
     public record Snap(long id, double longitude, double latitude, double distanceMeters) {}
     public record Result(JsonNode geometry, double distanceMeters, double durationSeconds,
                          Snap origin, Snap destination, int segments, String algorithm) {}
@@ -51,7 +51,8 @@ public class RouteController {
 
         Snap start = snap(request.origin());
         Snap end = snap(request.destination());
-        var path = graph(versions.getFirst()).shortestPath(start.id(), end.id(), request.preference())
+        long excludedSegment = request.avoid() == null ? -1 : nearestSegment(request.avoid());
+        var path = graph(versions.getFirst()).shortestPath(start.id(), end.id(), request.preference(), excludedSegment)
             .orElseThrow(() -> error(HttpStatus.UNPROCESSABLE_ENTITY,
                 "No driving route connects those points in the imported network."));
         String geometry = path.arcs().isEmpty()
@@ -59,6 +60,18 @@ public class RouteController {
             : shape(path);
         return new Result(json.readTree(geometry), path.meters(), path.seconds(), start, end,
             path.arcs().size(), "Dijkstra");
+    }
+
+    private long nearestSegment(Point point) {
+        validate(point);
+        List<Long> ids = db.queryForList("""
+            WITH p AS (SELECT ST_Transform(ST_SetSRID(ST_MakePoint(?, ?),4326),3857) AS xy)
+            SELECT r.id FROM road_segments r CROSS JOIN p
+            WHERE ST_DWithin(ST_Transform(r.geom,3857),p.xy,300)
+            ORDER BY ST_Transform(r.geom,3857) <-> p.xy, r.id LIMIT 1
+            """, Long.class, point.longitude(), point.latitude());
+        if (ids.isEmpty()) throw error(HttpStatus.UNPROCESSABLE_ENTITY, "No road segment within 300 m of the simulated closure.");
+        return ids.getFirst();
     }
 
     private void validate(Point point) {

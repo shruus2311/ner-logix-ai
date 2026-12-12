@@ -24,6 +24,10 @@ public final class RoadGraph {
     }
 
     public Optional<Path> shortestPath(long start, long end, Preference preference) {
+        return shortestPath(start, end, preference, -1);
+    }
+
+    public Optional<Path> shortestPath(long start, long end, Preference preference, long excludedSegment) {
         Map<Long, Double> best = new HashMap<>();
         Map<Long, Step> steps = new HashMap<>();
         PriorityQueue<Visit> pending = new PriorityQueue<>(Comparator.comparingDouble(Visit::cost));
@@ -35,6 +39,7 @@ public final class RoadGraph {
             if (now.cost() > best.get(now.node())) continue;
             if (now.node() == end) return Optional.of(reconstruct(start, end, steps));
             for (Arc arc : adjacency.getOrDefault(now.node(), List.of())) {
+                if (arc.segmentId() == excludedSegment) continue;
                 double weight = preference == Preference.TIME ? arc.seconds() : arc.meters();
                 double cost = now.cost() + weight;
                 if (cost < best.getOrDefault(arc.destination(), Double.POSITIVE_INFINITY)) {
