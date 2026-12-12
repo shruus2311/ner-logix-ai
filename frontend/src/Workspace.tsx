@@ -1,6 +1,7 @@
 import {useEffect, useState} from 'react';
 import type {FormEvent, ReactNode} from 'react';
 import {useMutation, useQuery, useQueryClient} from '@tanstack/react-query';
+import {apiHeaders} from './apiHeaders';
 import {Activity, ArrowUpRight, Boxes, ChartNoAxesColumnIncreasing, ChevronRight, CircleAlert,
   ClipboardList, Download, Gauge, LogIn, LogOut, Map, Menu, Radio, Route, Search, Settings, Truck} from 'lucide-react';
 
@@ -44,7 +45,7 @@ function allowedNext(row:Row) {
   return kinds[kind].statuses.filter(next=>next!==status);
 }
 async function api<T>(path:string,token?:string,method='GET',data?:unknown):Promise<T> {
-  const headers=new Headers();
+  const headers=new Headers(apiHeaders());
   if(token) headers.set('Authorization','Bearer '+token);
   if(data!==undefined) headers.set('Content-Type','application/json');
   const response=await fetch(path,{method,headers,body:data!==undefined ? JSON.stringify(data) : undefined,cache:'no-store'});

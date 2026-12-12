@@ -8,6 +8,7 @@ import 'maplibre-gl/dist/maplibre-gl.css';
 import './styles.css';
 import {Workspace} from './Workspace';
 import './workspace.css';
+import {apiHeaders} from './apiHeaders';
 
 type State = Feature<MultiPolygon, {name: string; areaKm2: number}>;
 type States = FeatureCollection<MultiPolygon, State['properties']>;
@@ -47,7 +48,7 @@ const emptyFeatures: FeatureCollection = {type: 'FeatureCollection', features: [
 const searchText = (value: string) => value.trim().toLowerCase().normalize('NFD').replace(/\p{M}/gu, '');
 
 async function get<T>(path: string): Promise<T> {
-  const response = await fetch(path);
+  const response = await fetch(path, {headers:apiHeaders()});
   if (response.status === 503 || response.status === 504) {
     throw new Error('The map service is starting. Try again in a moment.');
   }
@@ -57,7 +58,7 @@ async function get<T>(path: string): Promise<T> {
 
 async function requestRoute(request: RouteRequest): Promise<RouteResult> {
   const response = await fetch('/api/routes', {
-    method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(request),
+    method: 'POST', headers: {...apiHeaders(),'Content-Type': 'application/json'}, body: JSON.stringify(request),
   });
   if (!response.ok) {
     const error = await response.json().catch(() => null);
@@ -152,6 +153,8 @@ function ExplorerMap({data, districts, selected, activeDistrict, show, showDistr
     let map: maplibregl.Map;
     try {
       map = new maplibregl.Map({
+        transformRequest: url => url.startsWith(window.location.origin+'/api/')
+          ? {url,headers:apiHeaders()} : {url},
         container: container.current, bounds: region,
         fitBoundsOptions: {padding: 35},
         style: {version: 8, sources: {}, layers: [
